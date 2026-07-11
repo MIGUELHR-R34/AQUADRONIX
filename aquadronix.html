@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>AquaDronix - Realista</title>
+<style>
+    body { margin:0; overflow:hidden; background:#87CEEB; font-family:Arial; }
+    #panel {
+        position:absolute; top:15px; left:15px; background:rgba(255,255,255,0.97);
+        padding:14px 18px; border-radius:14px; box-shadow:0 8px 25px rgba(0,0,0,0.25);
+        z-index:100; width:280px; font-size:14px;
+    }
+    h2 { margin:0 0 8px 0; font-size:18px; }
+    table { width:100%; border-collapse:collapse; margin:8px 0; font-size:13px; }
+    td { padding:3px 0; }
+    .battery {
+        height: 10px; background:#ddd; border-radius:5px; margin:6px 0; overflow:hidden;
+    }
+    .battery-fill {
+        height:100%; background:linear-gradient(90deg, #4caf50, #8bc34a); width:100%; transition:width 0.4s;
+    }
+    button {
+        padding:10px 14px; width:100%; font-size:15px; background:#0066cc; color:white;
+        border:none; border-radius:8px; cursor:pointer; font-weight:600; margin-top:6px;
+    }
+    button:hover { background:#0055aa; }
+    button.recargar { background:#4caf50; }
+    button.recargar:hover { background:#388e3c; }
+    button.vaciar { background:#f44336; }
+    button.vaciar:hover { background:#d32f2f; }
+    canvas { cursor: crosshair; }
+</style>
+</head>
+<body>
+<div id="panel">
+    <h2>🌊 AquaDronix</h2>
+    
+    <table>
+        <tr><td><strong>🎮 Cómo jugar:</strong></td></tr>
+        <tr><td>1. El dron patrulla automáticamente</td></tr>
+        <tr><td>2. Haz clic en una botella para enviar el barco</td></tr>
+        <tr><td>3. El barco recoge y vuelve solo</td></tr>
+        <tr><td>4. Recarga el dron cuando la batería baje</td></tr>
+    </table>
+   
+    <div style="margin:10px 0;">
+        <small>Dron - Batería</small>
+        <div class="battery"><div id="bateria" class="battery-fill"></div></div>
+        <small id="bateriaTexto">100%</small>
+    </div>
+    
+    <p>Botellas recogidas: <strong id="contador">0</strong>/25</p>
+    
+    <button onclick="recargarDron()" class="recargar" id="btnRecargar">⚡ Recargar Dron</button>
+    <button onclick="vaciarBarco()" class="vaciar" id="btnVaciar">🗑️ Vaciar Barco</button>
+</div>
+<canvas id="cv"></canvas>
+<script>
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const estado = document.getElementById("estado") || {textContent: ""}; // fallback
+const contadorEl = document.getElementById("contador");
+const bateriaFill = document.getElementById("bateria");
+const bateriaTexto = document.getElementById("bateriaTexto");
+const btnRecargar = document.getElementById("btnRecargar");
+const btnVaciar = document.getElementById("btnVaciar");
+
+let dron = {x: 0, y: 0, targetX: 0, targetY: 0, speed: 2.8};
+let barco = {x: 0, y: 0};
+let puerto = {x: 0, y: 0};
+let basuras = [];
+let particulas = [];
+let contador = 0;
+let bateria = 100;
+let cargando = false;
+let barcoOcupado = false;
+let time = 0;
+let lastSpawn = 0;
+const capacidadBarco = 25;
+let patrolPhase = 0;
+
+function resize() {
+    cv.width = innerWidth;
+    cv.height = innerHeight;
+    dron.x = cv.width * 0.35;
+    dron.y = cv.height * 0.22;
+    dron.targetX = dron.x;
+    dron.targetY = dron.y;
+    puerto.x = cv.width * 0.12;
+    puerto.y = cv.height - 150;
+    barco.x = puerto.x;
+    barco.y = puerto.y;
+}
+window.addEventListener("resize", resize);
+resize();
+
+function crearBasura() {
+    basuras.push({
+        x: 150 + Math.random() * (cv.width - 380),
+        y: cv.height * 0.58 + Math.random() * (cv.height * 0.34),
+        rot: Math.random() * Math.PI * 2,
+        bob: Math.random() * Math.PI * 2
+    });
+}
+
+function drawMountains() {
+    const h = cv.height;
+    ctx.fillStyle = "#6b8a9e";
+    ctx.beginPath();
+    ctx.moveTo(0, h*0.45); ctx.lineTo(cv.width*0.15, h*0.22); ctx.lineTo(cv.width*0.32, h*0.48);
+    ctx.lineTo(cv.width*0.48, h*0.18); ctx.lineTo(cv.width*0.65, h*0.45); ctx.lineTo(cv.width*0.82, h*0.25);
+    ctx.lineTo(cv.width, h*0.52); ctx.lineTo(cv.width, h*0.6); ctx.lineTo(0, h*0.6); ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = "#5a7a8f";
+    ctx.beginPath();
+    ctx.moveTo(cv.width*0.05, h*0.52); ctx.lineTo(cv.width*0.22, h*0.28); ctx.lineTo(cv.width*0.38, h*0.55);
+    ctx.lineTo(cv.width*0.55, h*0.20); ctx.lineTo(cv.width*0.75, h*0.50); ctx.lineTo(cv.width*0.92, h*0.33);
+    ctx.lineTo(cv.width, h*0.58); ctx.lineTo(0, h*0.58); ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = "#4a6a7f";
+    ctx.beginPath();
+    ctx.moveTo(0, h*0.58); ctx.lineTo(cv.width*0.12, h*0.35); ctx.lineTo(cv.width*0.28, h*0.62);
+    ctx.lineTo(cv.width*0.45, h*0.30); ctx.lineTo(cv.width*0.68, h*0.58); ctx.lineTo(cv.width*0.85, h*0.40);
+    ctx.lineTo(cv.width, h*0.65); ctx.lineTo(cv.width, h*0.72); ctx.lineTo(0, h*0.72); ctx.closePath(); ctx.fill();
+}
+
+function drawBotella(b) {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.rot + Math.sin(time*2 + b.bob)*0.07);
+    ctx.fillStyle = "rgba(0,0,0,0.2)";
+    ctx.ellipse(5, 20, 13, 6, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#81d4fa";
+    ctx.beginPath(); ctx.roundRect(-10, -34, 20, 55, 8); ctx.fill();
+    ctx.fillStyle = "#1565c0"; ctx.fillRect(-7, -40, 14, 12);
+    ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.fillRect(-8, -30, 5, 42);
+    ctx.restore();
+}
+
+function drawDronRealista() {
+    const rx = dron.x + 52, ry = dron.y + 28;
+    ctx.strokeStyle = "#1f1f1f"; ctx.lineWidth = 11;
+    [[-40,-30],[40,-30],[-40,28],[40,28]].forEach(p => {
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx+p[0], ry+p[1]); ctx.stroke();
+    });
+    const rot = time * 38;
+    ctx.fillStyle = "#111";
+    [[-40,-30],[40,-30],[-40,28],[40,28]].forEach(([dx,dy]) => {
+        ctx.save(); ctx.translate(rx+dx, ry+dy); ctx.rotate(rot);
+        ctx.fillRect(-27, -5, 54, 9); ctx.restore();
+    });
+    const grad = ctx.createLinearGradient(dron.x+18, dron.y+8, dron.x+88, dron.y+48);
+    grad.addColorStop(0, "#555"); grad.addColorStop(0.5, "#777"); grad.addColorStop(1, "#333");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.roundRect(dron.x+22, dron.y+12, 62, 42, 16); ctx.fill();
+    ctx.fillStyle = bateria > 20 ? "#00ff44" : "#ff4444";
+    ctx.beginPath(); ctx.arc(dron.x+38, dron.y+22, 5, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(dron.x+72, dron.y+22, 5, 0, Math.PI*2); ctx.fill();
+}
+
+function drawBarcoRealista() {
+    const x = barco.x, y = barco.y;
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.ellipse(x+70, y+58, 68, 18, 0, 0, Math.PI*2); ctx.fill();
+    const cascoGrad = ctx.createLinearGradient(x, y+20, x, y+72);
+    cascoGrad.addColorStop(0, "#2e7d4a"); cascoGrad.addColorStop(1, "#1a4a2e");
+    ctx.fillStyle = cascoGrad;
+    ctx.beginPath();
+    ctx.moveTo(x+5, y+45);
+    ctx.quadraticCurveTo(x+35, y+70, x+115, y+66);
+    ctx.quadraticCurveTo(x+150, y+48, x+138, y+30);
+    ctx.quadraticCurveTo(x+118, y+15, x+45, y+18);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#1f2a1f"; ctx.fillRect(x+28, y+18, 95, 18);
+    ctx.fillStyle = "#e0f0ff"; ctx.fillRect(x+48, y-6, 52, 26);
+    ctx.strokeStyle = "#1a3a25"; ctx.lineWidth = 3; ctx.strokeRect(x+48, y-6, 52, 26);
+    ctx.fillStyle = "#1e90ff";
+    for (let i = 0; i < 3; i++) ctx.fillRect(x+53 + i*15, y-1, 10, 14);
+    ctx.fillStyle = "#e63939";
+    ctx.beginPath(); ctx.arc(x+135, y+20, 10, 0, Math.PI*2); ctx.fill();
+}
+
+function getBottleAt(x, y) {
+    for (let i = 0; i < basuras.length; i++) {
+        const b = basuras[i];
+        const dx = b.x - x;
+        const dy = b.y - y;
+        if (Math.hypot(dx, dy) < 45) return i;
+    }
+    return -1;
+}
+
+cv.addEventListener("click", (e) => {
+    if (barcoOcupado || cargando) return;
+    
+    const rect = cv.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+    
+    const index = getBottleAt(clickX, clickY);
+    if (index !== -1) {
+        barco.targetIndex = index;
+        barcoOcupado = true;
+        estado.textContent = "🚤 Barco enviado...";
+    }
+});
+
+function updateDron() {
+    if (cargando || bateria <= 10) return;
+    patrolPhase += 0.008;
+    dron.targetX = cv.width * 0.28 + Math.sin(patrolPhase) * cv.width * 0.48;
+    dron.targetY = cv.height * 0.18 + Math.cos(patrolPhase * 0.6) * cv.height * 0.13;
+
+    const dx = dron.targetX - dron.x;
+    const dy = dron.targetY - dron.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 8) {
+        dron.x += (dx / dist) * dron.speed;
+        dron.y += (dy / dist) * dron.speed * 0.85;
+    }
+}
+
+function updateBarco() {
+    if (!barcoOcupado || barco.targetIndex === undefined) {
+        if (barcoOcupado) {
+            barcoOcupado = false;
+            delete barco.targetIndex;
+            estado.textContent = "🚤 Barco en puerto";
+        }
+        return;
+    }
+
+    if (barco.targetIndex >= basuras.length) {
+        barcoOcupado = false;
+        delete barco.targetIndex;
+        estado.textContent = "🚤 Barco en puerto";
+        return;
+    }
+
+    const target = basuras[barco.targetIndex];
+    const dx = target.x - 65 - barco.x;
+    const dy = target.y - 38 - barco.y;
+    const d = Math.hypot(dx, dy);
+
+    if (d > 22) {
+        barco.x += (dx / d) * 6.2;
+        barco.y += (dy / d) * 5.8;
+    } else {
+        // Recoger botella
+        particulas.push(...Array.from({length:45}, () => ({
+            x:target.x, y:target.y, vx:Math.random()*11-5.5, vy:Math.random()*9-13, life:65, color:"#ffdd33"
+        })));
+        
+        basuras.splice(barco.targetIndex, 1);
+        contador = Math.min(contador + 1, capacidadBarco);
+        contadorEl.textContent = contador + "/" + capacidadBarco;
+        
+        // Reset seguro
+        barcoOcupado = false;
+        delete barco.targetIndex;
+        estado.textContent = "✅ Botella recogida";
+    }
+}
+
+function updateBateria() {
+    if (!cargando) bateria = Math.max(0, bateria - 0.038);
+    bateriaFill.style.width = bateria + "%";
+    bateriaTexto.textContent = Math.floor(bateria) + "%";
+}
+
+function recargarDron() {
+    if (cargando || barcoOcupado) return;
+    cargando = true;
+    btnRecargar.disabled = true;
+    btnRecargar.textContent = "⚡ Recargando...";
+    estado.textContent = "🔋 Recargando dron...";
+}
+
+function vaciarBarco() {
+    if (barcoOcupado) return;
+    contador = 0;
+    contadorEl.textContent = "0/25";
+    estado.textContent = "🗑️ Barco vaciado correctamente";
+}
+
+function updateRecarga() {
+    if (cargando) {
+        bateria += 1.8;
+        if (bateria >= 100) {
+            bateria = 100;
+            cargando = false;
+            btnRecargar.disabled = false;
+            btnRecargar.textContent = "⚡ Recargar Dron";
+            estado.textContent = "✅ Dron completamente cargado";
+        }
+    }
+}
+
+function autoSpawn() {
+    if (basuras.length < 12 && Math.random() < 0.04) {
+        crearBasura();
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#87CEEB"; ctx.fillRect(0, 0, cv.width, cv.height/2);
+    drawMountains();
+    time += 0.025;
+    ctx.fillStyle = "#0a4a8c"; ctx.fillRect(0, cv.height/2, cv.width, cv.height);
+
+    ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 3;
+    for (let i = 0; i < 10; i++) {
+        ctx.beginPath();
+        for (let x = 0; x < cv.width; x += 20) {
+            const y = cv.height/2 + i*20 + Math.sin(x/50 + time + i) * 12;
+            ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+    }
+
+    basuras.forEach(b => drawBotella(b));
+    drawDronRealista();
+    drawBarcoRealista();
+
+    for (let i = particulas.length-1; i >= 0; i--) {
+        let p = particulas[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.35; p.life--;
+        ctx.globalAlpha = p.life / 65;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, 7, 7);
+        if (p.life <= 0) particulas.splice(i,1);
+    }
+    ctx.globalAlpha = 1;
+
+    updateDron();
+    updateBarco();
+    updateBateria();
+    updateRecarga();
+    autoSpawn();
+    
+    requestAnimationFrame(draw);
+}
+
+for (let i = 0; i < 8; i++) crearBasura();
+draw();
+</script>
+</body>
+</html>
